@@ -1,10 +1,13 @@
+any:
+  - '**'
 code:
-    - "**/*.cs"
-    - "**/*.csproj"
-    - "**/*.props"
-    - "**/*.slnx"
-codeql:
-    - .github/workflows/codeql-analysis.yml
+  - "**/*.cs"
+  - "**/*.csproj"
+  - "**/*.props"
+  - "**/*.slnx?"
+docs:
+  - "**/*.md"
+  - "**/*.txt"
 test:
     - .github/workflows/test.yml
     - "**/*.runsettings"

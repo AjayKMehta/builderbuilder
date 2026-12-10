@@ -3,33 +3,57 @@ name: Semgrep
 on:
   pull_request:
     branches: [master]
+  merge_group:
+    types:  [checks_requested]
   push:
     branches: [master]
   schedule:
-    - cron: 0 0 * * 0
+    - cron: '0 0 * * 0'
   workflow_dispatch:
     inputs:
       reason:
         description: The reason for running the workflow
         required: true
         default: Manual run
+      check_permissions:
+        description: Check action permissions (0 or 1).
+        required: false
+        type: choice
+        options:
+          - '0'
+          - '1'
+        default: '0'
 
 concurrency:
-  # github.event.pull_request.number || github.ref: pull request number or branch name if not a pull request
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Separate groups for pull_request, branch pushes, merge_group refs, and manual runs:
+  # - Avoids push + pull_request canceling each other on open PRs
+  # - Cancels outdated runs when new commits are pushed to the same branch or PR
+  # - Groups merge_group runs by head SHA to cancel orphaned runs if re-queued
+  # - Isolates each manual workflow_dispatch run
+  group: >-
+    ${{
+      github.workflow
+    }}-${{
+      github.event.pull_request.number
+      || (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || github.ref))
+      || (github.event_name == 'workflow_dispatch' && github.run_id)
+      || github.ref
+    }}
   cancel-in-progress: true
 
 env:
-  CHECK_PERMISSIONS: 0
+  CHECK_PERMISSIONS: ${{ inputs.check_permissions || '0' }}
 
 permissions: {}
 
 jobs:
   pre_job:
     name: Check for Duplicate Actions
+    if: github.event_name != 'workflow_dispatch' && github.event_name != 'merge_group' && github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      actions: write
+      actions: read
       contents: read
     # Map a step output to a job output
     outputs:
@@ -37,45 +61,60 @@ jobs:
     steps:
       - id: check-permissions
         name: Check action permissions
-        uses: GitHubSecurityLab/actions-permissions/monitor@bf82d13b9b10051d224345ab9184f5ede0a94289 # v1.0.2-beta9
+        uses: GitHubSecurityLab/actions-permissions/monitor@v1.0.2-beta9
         if: env.CHECK_PERMISSIONS == '1'
       - id: check-duplicate-actions
         name: Check for duplicate actions
-        uses: fkirc/skip-duplicate-actions@b974a9395958c231af965b70070979a577efa578 # v5.3.2
+        # If API errors, allow semgrep to still run
+        continue-on-error: true
+        uses: fkirc/skip-duplicate-actions@v5.3.2
         with:
-          cancel_others: true
           skip_after_successful_duplicate: true
           concurrent_skipping: same_content_newer
+          do_not_skip: '["workflow_dispatch", "schedule", "merge_group"]'
 
   semgrep:
     name: Semgrep/CI
     needs: pre_job
-    if: needs.pre_job.outputs.should_skip != 'true'
+    if: ${{ !cancelled() && needs.pre_job.result != 'failure' && needs.pre_job.outputs.should_skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
       image: semgrep/semgrep@sha256:543f663e06ef0806a62c832a2d55760d6c84b3eb4f3e0e5a0af0321611062c28 # 1.150.0-nonroot
-      # # https://github.com/actions/runner/issues/2033#issuecomment-1598547465
+      # https://github.com/actions/runner/issues/2033#issuecomment-1598547465
       options: --user 1001
     permissions:
       contents: read
       pull-requests: read
 
     steps:
+      - id: check-permissions
+        name: Check action permissions
+        uses: GitHubSecurityLab/actions-permissions/monitor@v1.0.2-beta9
+        if: env.CHECK_PERMISSIONS == '1'
       - id: checkout-repo
         name: Checkout Repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
-          persist-credentials: true
+          fetch-depth: 0
+          persist-credentials: false
       - id: filter
         name: Check for changed files
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        uses: dorny/paths-filter@v4.0.3
         with:
           filters: .github/filter.yml
           list-files: shell
       - id: run-semgrep
         name: Run Semgrep
-        if: steps.filter.outputs.code == 'true' || steps.filter.outputs.workflows == 'true'
+        # semgrep ci needs SEMGREP_APP_TOKEN, which fork PRs do not receive.
+        if: >-
+          !github.event.pull_request.head.repo.fork &&
+          (
+            contains(fromJSON('["schedule", "workflow_dispatch", "merge_group"]'), github.event_name) ||
+            steps.filter.outputs.code == 'true' ||
+            steps.filter.outputs.workflows == 'true'
+          )
         run: semgrep ci
         env:
           SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}

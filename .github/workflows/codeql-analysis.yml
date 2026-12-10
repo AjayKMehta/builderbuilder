@@ -8,53 +8,154 @@ defaults:
 on:
   push:
     branches: [master]
+  merge_group:
+    types: [checks_requested]
   pull_request:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      check_permissions:
+        description: Check action permissions (0 or 1).
+        required: false
+        type: choice
+        options:
+          - "0"
+          - "1"
+        default: "0"
 
 concurrency:
-  # github.event.pull_request.number || github.ref: pull request number or branch name if not a pull request
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Separate groups for pull_request, branch pushes, merge_group refs, and manual runs:
+  # - Avoids push + pull_request canceling each other on open PRs
+  # - Cancels outdated runs when new commits are pushed to the same branch or PR
+  # - Groups merge_group runs by head SHA to cancel orphaned runs if re-queued
+  # - Isolates each manual workflow_dispatch run
+  group: >-
+    ${{
+      github.workflow
+    }}-${{
+      github.event.pull_request.number
+      || (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || github.ref))
+      || (github.event_name == 'workflow_dispatch' && github.run_id)
+      || github.ref
+    }}
   cancel-in-progress: true
 
 env:
-  CHECK_PERMISSIONS: 0
+  CHECK_PERMISSIONS: ${{ inputs.check_permissions || '0' }}
 
 permissions: {}
 
 jobs:
   pre_job:
     name: Check for Duplicate Actions
+    if: github.event_name != 'workflow_dispatch' && github.event_name != 'merge_group'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      actions: write
+      actions: read
       contents: read
-    # Map a step output to a job output
     outputs:
       should_skip: ${{ steps.check-duplicate-actions.outputs.should_skip }}
     steps:
       - id: check-permissions
         name: Check action permissions
-        uses: GitHubSecurityLab/actions-permissions/monitor@bf82d13b9b10051d224345ab9184f5ede0a94289 # v1.0.2-beta9
+        uses: GitHubSecurityLab/actions-permissions/monitor@v1.0.2-beta9
         if: env.CHECK_PERMISSIONS == '1'
       - id: check-duplicate-actions
         name: Check for duplicate actions
-        uses: fkirc/skip-duplicate-actions@b974a9395958c231af965b70070979a577efa578 # v5.3.2
+        # If API errors, allow analyze to still run
+        continue-on-error: true
+        uses: fkirc/skip-duplicate-actions@v5.3.2
         with:
-          cancel_others: true
           skip_after_successful_duplicate: true
           concurrent_skipping: same_content_newer
-  analyze:
-    needs: pre_job
-    if: needs.pre_job.outputs.should_skip != 'true'
+          do_not_skip: '["workflow_dispatch", "schedule", "merge_group"]'
 
-    name: Analyze (${{ matrix.language }})
-    runs-on: ${{ (matrix.language == 'swift' && 'macos-latest') || 'ubuntu-latest' }}
-    timeout-minutes: ${{ (matrix.language == 'swift' && 120) || 360 }}
+  # Workaround for this long-standing issue: https://github.com/dependabot/dependabot-core/issues/13474
+  update-lock-files:
+    name: Update Dependabot lock files
+    needs: pre_job
+    if: >-
+      needs.pre_job.outputs.should_skip != 'true' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      security-events: write # Required for all workflows
-      contents: write # Need to push changes
-      pull-requests: read # Need to check if PR
+      contents: write
+    outputs:
+      updated_sha: ${{ steps.push.outputs.updated_sha }}
+
+    env:
+      NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+    steps:
+      - id: check-permissions
+        name: Check action permissions
+        uses: GitHubSecurityLab/actions-permissions/monitor@v1.0.2-beta9
+        if: env.CHECK_PERMISSIONS == '1'
+
+      - id: checkout-pr-head
+        name: Checkout PR head
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - id: setup-dotnet
+        name: Setup .NET
+        uses: actions/setup-dotnet@v6.1.0
+
+      - id: restore-update-lockfiles
+        name: Restore and update lock files
+        run: |
+          dotnet restore --force-evaluate
+          git add -- '**/packages.lock.json'
+
+      - id: commit
+        name: Commit lock-file changes
+        run: |
+          if git diff --cached --quiet; then
+            echo "No lock-file changes."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git commit -m "Update NuGet lock files [skip ci]"
+          echo "committed=true" >> "$GITHUB_OUTPUT"
+
+      - id: push
+        name: Push changes
+        if: steps.commit.outputs.committed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          EXPECTED_TIP: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh auth setup-git
+
+          git push \
+            --force-with-lease="refs/heads/$HEAD_REF:$EXPECTED_TIP" \
+            origin "HEAD:refs/heads/$HEAD_REF"
+
+          echo "updated_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    needs: [pre_job, update-lock-files]
+    if: ${{ !failure() && !cancelled() && needs.pre_job.outputs.should_skip != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      security-events: write
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -66,114 +167,87 @@ jobs:
       NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true
+      IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork && 'true' || 'false' }}
 
     steps:
       - id: check-permissions
         name: Check action permissions
-        uses: GitHubSecurityLab/actions-permissions/monitor@bf82d13b9b10051d224345ab9184f5ede0a94289 # v1.0.2-beta9
+        uses: GitHubSecurityLab/actions-permissions/monitor@v1.0.2-beta9
         if: env.CHECK_PERMISSIONS == '1'
+
+        # Based on https://stackoverflow.com/questions/77023798/github-actions-checkout-fetch-history-up-to-before-the-push-event
+      - id: calculate-depth
+        name: Calculate fetch depth
+        env:
+          COMMIT_IDS: ${{ github.event_name == 'push' && join(github.event.commits.*.id, ' ') || '' }}
+        run: |
+          set -- $COMMIT_IDS
+          echo "value=$(($# + 1))" >> "$GITHUB_OUTPUT"
+
       - id: checkout-repo
         name: Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 2
-          persist-credentials: true # Need for next step.
+          # If update-lock-files pushed a commit, check out that new SHA instead of the stale PR merge commit
+          ref: ${{ needs.update-lock-files.outputs.updated_sha || '' }}
+          fetch-depth: ${{ steps.calculate-depth.outputs.value }}
+          persist-credentials: false
+
       - id: filter
         name: Check for changed files
-        if: ${{ github.event_name != 'workflow_dispatch' }}
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        uses: dorny/paths-filter@v4.0.3
         with:
           filters: .github/filter.yml
+          list-files: shell
 
       - id: set-env
-        name: Set environment variable
+        name: Set environment variables
         run: |
-          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]] ||
-             [[ "${IS_CODE}" == "true" ]] ||
-             [[ "${IS_CODEQL}" == "true" ]]; then
-            echo "ENABLED=1" >> $GITHUB_ENV
-          else
-            echo "ENABLED=0" >> $GITHUB_ENV
-          fi
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          IS_CODE: ${{ steps.filter.outputs.code }}
-          IS_CODEQL: ${{ steps.filter.outputs.codeql }}
+          ENABLED="${{ github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' == 'true' || steps.filter.outputs.code == 'true' }}"
+          echo "ENABLED=$ENABLED" >> "$GITHUB_ENV"
 
-      # Initializes the CodeQL tools for scanning.
+          if [ "$ENABLED" = "true" ] && [ "${{ matrix.build-mode }}" = "manual" ] && [ "$IS_FORK" != "true" ]; then
+            echo "BUILD_FLAG=true" >> "$GITHUB_ENV"
+          else
+            echo "BUILD_FLAG=false" >> "$GITHUB_ENV"
+          fi
+
       - id: init-codeql
+        if: env.ENABLED == 'true'
         name: Initialize CodeQL
-        if: env.ENABLED == '1'
-        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/init@v4.39.5
         with:
           languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
+          # Fork PRs cannot upload SARIF, so skip the manual build and analyze source only.
+          build-mode: ${{ env.IS_FORK == 'true' && 'none' || matrix.build-mode }}
           dependency-caching: true
+
       - id: setup-dotnet
         name: Set up .NET
-        if: matrix.build-mode == 'manual' && env.ENABLED == '1'
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: env.BUILD_FLAG == 'true'
+        uses: actions/setup-dotnet@v6.1.0
         with:
           cache: true
-          dotnet-version: 10.0.x
           cache-dependency-path: "**/packages.lock.json"
 
-      - id: dotnet-restore
-        name: Restore NuGet packages
-        if: matrix.build-mode == 'manual' && env.ENABLED == '1'
-        run: |
-          if [[ "${PR_LOGIN}" == 'dependabot[bot]' ]]; then
-            dotnet restore --force-evaluate && git add .
-          else
-            dotnet restore --locked-mode
-          fi
-        env:
-          PR_LOGIN: ${{ github.event.pull_request.user.login }}
-
-      - id: commit-changes
-        name: Commit changes
-        if: matrix.build-mode == 'manual' && env.ENABLED == '1'
-        uses: qoomon/actions--create-commit@7102b1a8b3cb8716dc70dbeb6d774c375d779d2f # v1.2.5
-        with:
-          message: Committing changes to lock files [skip ci]
-          allow-empty: false
-          skip-empty: true
-
-      - id: push-changes
-        name: Push changes
-        if: matrix.build-mode == 'manual' && env.ENABLED == '1' && steps.commit-changes.outputs.commit != null
-        env:
-          HEAD_REF: ${{ github.head_ref || github.ref_name }}
-        run: git push origin HEAD:$HEAD_REF
-
-      - id: pr-check
-        name: Check if PR for current commit
-        if: env.ENABLED == '1'
-        uses: 8BitJonny/gh-get-current-pr@4056877062a1f3b624d5d4c2bedefa9cf51435c9 # 4.0.0
-        with:
-          # This will work no matter the trigger event and no matter if it is the first PR commit or not.
-          sha: ${{ github.event.pull_request.head.sha }}
-          # By default it returns PRs in any state.
-          filterOutClosed: true
-          # By default it returns PRs in any state.
-          filterOutDraft: true
-
       - id: dotnet-restore-locked
-        name: Restore NuGet packages (locked)
-        # No PR found implies not Dependabot-related.
-        if: env.ENABLED == '1' && steps.pr-check.outputs.pr_found == 'false'
+        name: Restore (locked)
+        if: env.BUILD_FLAG == 'true'
         run: |
           dotnet restore --locked-mode
 
       - id: build
         name: Build
-        if: matrix.build-mode == 'manual' && env.ENABLED == '1'
+        if: env.BUILD_FLAG == 'true'
         run: dotnet build --configuration Release --no-restore --tl
 
       - id: codeql-analysis
         name: Perform CodeQL Analysis
-        if: env.ENABLED == '1'
-        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        if: env.ENABLED == 'true'
+        uses: github/codeql-action/analyze@v4.39.5
         with:
+          # Fork PRs cannot upload SARIF (no security-events: write), and a 403 fails the step.
+          upload: ${{ env.IS_FORK != 'true'  && 'always' || 'never' }}
           # yamllint disable-line
-          category: "/language:${{matrix.language}}"
+          category: "/language:${{ matrix.language }}"
