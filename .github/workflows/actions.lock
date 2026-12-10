@@ -23,7 +23,7 @@ workflows:
         - 'githubsecuritylab/actions-permissions@v1.0.2-beta9'
     '.github/workflows/label-merge-conflicts.yml':
         - 'githubsecuritylab/actions-permissions@v1.0.2-beta9'
-        - 'step-security/actions-label-merge-conflict@v3.1.0'
+        - 'mschilde/auto-label-merge-conflicts@master'
     '.github/workflows/pr-labeler.yml':
         - 'actions/labeler@v7.0.0'
         - 'githubsecuritylab/actions-permissions@v1.0.2-beta9'
@@ -139,13 +139,13 @@ dependencies:
         commit: 'sha1-5770ad5eb8f42dd2c4f34da00c94c5381e49af88'
         owner_id: 128431
         repo_id: 223043916
+    'mschilde/auto-label-merge-conflicts@master':
+        ref: 'master'
+        commit: 'sha1-3fdaf1c8b3f8e5b0f88753d9cb3c9c779370b3ef'
+        owner_id: 580888
+        repo_id: 172572552
     'qoomon/actions--create-commit@v1.2.5':
         ref: 'v1.2.5'
         commit: 'sha1-7102b1a8b3cb8716dc70dbeb6d774c375d779d2f'
         owner_id: 3963394
         repo_id: 763726328
-    'step-security/actions-label-merge-conflict@v3.1.0':
-        ref: 'v3.1.0'
-        commit: 'sha1-c4ce93dc160f40a38e72af3e7a77211d88374063'
-        owner_id: 88700172
-        repo_id: 1263583644
