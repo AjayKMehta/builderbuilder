@@ -1,11 +1,11 @@
 {
   "explorer.excludeGitIgnore": true,
   "files.exclude": {
-    "**/.DS_Store": true,
     "**/.git": true,
+    "**/.svn": true,
     "**/.hg": true,
     "**/.jj": true,
-    "**/.svn": true,
+    "**/.DS_Store": true,
     "**/Thumbs.db": true
   },
   "fileVisibilityToggle.alsoToggleGitIgnoreExclusion": true,
@@ -15,14 +15,12 @@
     "activityBar.activeBorder": "#15202b",
     "activityBar.background": "#41b884",
     "activityBar.foreground": "#15202b",
-    "activityBar.inactiveForeground": "#15202b99",
     "activityBarBadge.background": "#f0e7f7",
     "activityBarBadge.foreground": "#15202b",
     "activityBarTop.activeBackground": "#41b884",
     "activityBarTop.activeBorder": "#15202b",
     "activityBarTop.background": "#41b884",
     "activityBarTop.foreground": "#15202b",
-    "activityBarTop.inactiveForeground": "#15202b99",
     "commandCenter.border": "#e7e7e799",
     "commandCenter.foreground": "#e7e7e7",
     "editorGroup.border": "#41b884",
