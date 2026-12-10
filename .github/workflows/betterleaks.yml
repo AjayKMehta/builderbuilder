@@ -30,7 +30,7 @@ jobs:
         if: env.CHECK_PERMISSIONS == '1'
       - id: check-duplicate-actions
         name: Check for duplicate actions
-        uses: fkirc/skip-duplicate-actions@b974a9395958c231af965b70070979a577efa578 # v5.3.2
+        uses: fkirc/skip-duplicate-actions@68d9818f695f5790eaca026a4c1531c4985ccc4b # v5.3.3
         with:
           cancel_others: 'true'
           skip_after_successful_duplicate: 'true'
@@ -58,7 +58,7 @@ jobs:
           persist-credentials: false
       - id: detect-secrets
         name: Detect secrets
-        uses: dortort/betterleaks-action@cd0b905aa4befb8f42f8b1ab98150180c9e77515 # v0.1.0
+        uses: dortort/betterleaks-action@d3e841507264cb7b91d2afbb410417ab06c16c12 # v0.3.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BETTERLEAKS_CONFIG: .betterleaks.toml
@@ -68,7 +68,7 @@ jobs:
           redact: 'true'
       - id: upload-sarif
         name: Upload sarif
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: always()
         with:
           sarif_file: ${{ steps.detect-secrets.outputs.sarif-path }}
