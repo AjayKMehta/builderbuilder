@@ -47,6 +47,8 @@ workflows:
     '.github/workflows/update-pr.yml':
         - 'adrise/update-pr-branch@v0.11.1'
         - 'githubsecuritylab/actions-permissions@v1.0.2-beta9'
+    '.github/workflows/verify-lockfile.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/version-sweeper.yml':
         - 'actions/checkout@v7.0.1'
         - 'dotnet/versionsweeper@v4.3'
