@@ -6,6 +6,10 @@ defaults:
     shell: bash
 
 on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/version-sweeper.yml'
   schedule:
     - cron: 0 0 1 * *
   workflow_dispatch:
@@ -18,14 +22,21 @@ on:
         description: The support level to target (STS, LTS, or Preview).
         required: true
         default: LTS
+      check_permissions:
+        description: Check action permissions (0 or 1).
+        required: false
+        type: choice
+        options:
+          - '0'
+          - '1'
+        default: '0'
 
 concurrency:
-  # github.event.pull_request.number || github.ref: pull request number or branch name if not a pull request
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || ((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.run_id) || github.ref }}
   cancel-in-progress: true
 
 env:
-  CHECK_PERMISSIONS: 0
+  CHECK_PERMISSIONS: ${{ inputs.check_permissions || '0' }}
 
 permissions: {}
 
@@ -64,42 +75,53 @@ jobs:
         with:
           owner: ${{ github.repository_owner }}
           name: ${{ github.repository }}
-          branch: ${{ github.ref }}
+          branch: ${{ github.ref_name }}
           sdkCompliance: true
+      - id: get-default-branch
+        name: Get default branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILTIN_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -n "$BUILTIN_BRANCH" ]; then
+            echo "DEFAULT_BRANCH=$BUILTIN_BRANCH" >> "$GITHUB_ENV"
+          else
+            FALLBACK_BRANCH=$(gh repo view "${{ github.repository }}" --json defaultBranchRef --jq .defaultBranchRef.name)
+            echo "DEFAULT_BRANCH=$FALLBACK_BRANCH" >> "$GITHUB_ENV"
+          fi
       - id: create-prs
         name: Create pull requests
         if: steps.dotnet-version-sweeper.outputs.has-remaining-work == 'true'
         env:
+          # PAT so created PRs trigger CI (GITHUB_TOKEN-created PRs do not).
+          GH_TOKEN: ${{ secrets.ACTION_USER_TOKEN }}
           UPGRADE_PROJECTS: ${{ steps.dotnet-version-sweeper.outputs.upgrade-projects }}
-          SUPPORT: ${{ inputs.support }}
+          SUPPORT: ${{ inputs.support || 'LTS' }}
           DOTNET_CLI_TELEMETRY_OPTOUT: true
         run: |
-          upgradeProjects="$UPGRADE_PROJECTS"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # Install .NET Upgrade Assistant global tool
-          dotnet tool install --global upgrade-assistant
+          dotnet tool restore
 
-          # Iterate all upgrade projects
-          for projectDir in "${upgradeProjects[@]}"; do
-            echo "Project Directory: $projectDir"
+          while IFS= read -r projectDir; do
+            [ -z "$projectDir" ] && continue
+            branch="upgrade/$projectDir"
 
-            # Create a new branch
-            git checkout -b upgrade/$projectDir
+            git checkout -B "$branch" $DEFAULT_BRANCH
+            dotnet tool run upgrade-assistant upgrade "$projectDir" --non-interactive -t "$SUPPORT"
 
-            # Perform the upgrade using upgrade-assistant
-            upgrade-assistant upgrade "$projectDir" --non-interactive -t "$SUPPORT"
+            git add -A
+            git diff --cached --quiet && continue
 
-            # Commit the changes
-            git add .
             git commit -m ".NET Version Sweeper: Upgraded $projectDir"
-
-            # Push the branch to the repository
-            git push origin upgrade/$projectDir
-
-            # Create a pull request
-            gh pr create \
-              --base main \
-              --head upgrade/$projectDir \
+            # The checkout has no tracking ref for this branch, so a bare
+            # --force-with-lease is rejected as stale info. Lease explicitly.
+            expect=$(git ls-remote --heads origin "$branch" | cut -f1)
+            git push --force-with-lease="refs/heads/$branch:$expect" -u origin "$branch"
+            gh pr create --base $DEFAULT_BRANCH --head "$branch" \
               --title "Upgraded $projectDir" \
-              --body "Proposed upgrade for $projectDir"
-          done
+              --body "Proposed upgrade for $projectDir" \
+              || echo "PR already exists for $branch"
+          done <<< "$UPGRADE_PROJECTS"
+          git checkout $DEFAULT_BRANCH
