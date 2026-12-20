@@ -61,7 +61,7 @@ jobs:
         name: Check for duplicate actions
         # If API errors allow scan-secrets to still run
         continue-on-error: true
-        uses: fkirc/skip-duplicate-actions@v5.3.2
+        uses: fkirc/skip-duplicate-actions@v5.3.3
         with:
           skip_after_successful_duplicate: true
           concurrent_skipping: same_content_newer
@@ -101,7 +101,7 @@ jobs:
           timeout: 600
       - id: upload-sarif
         name: Upload sarif
-        uses: github/codeql-action/upload-sarif@v4.39.5
+        uses: github/codeql-action/upload-sarif@v4.39.7
         # Fork PRs cannot upload SARIF (no security-events: write).
         if: >-
           !cancelled() &&

@@ -45,7 +45,7 @@ jobs:
         if: env.CHECK_PERMISSIONS == '1'
       - id: check-duplicate-actions
         name: Check for duplicate actions
-        uses: fkirc/skip-duplicate-actions@v5.3.2
+        uses: fkirc/skip-duplicate-actions@v5.3.3
         # If API errors, allow review-deps to still run
         continue-on-error: true
         with:
