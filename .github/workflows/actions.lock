@@ -5,9 +5,8 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/betterleaks.yml':
         - 'actions/checkout@v7.0.1'
-        - 'dortort/betterleaks-action@v0.3.0'
+        - 'actions/upload-artifact@v7.0.2'
         - 'fkirc/skip-duplicate-actions@v5.3.3'
-        - 'github/codeql-action@v4.39.7'
         - 'githubsecuritylab/actions-permissions@v1.0.2-beta9'
     '.github/workflows/codeql-analysis.yml':
         - 'actions/checkout@v7.0.1'
@@ -111,11 +110,6 @@ dependencies:
         commit: 'sha1-ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d'
         owner_id: 1588572
         repo_id: 265601040
-    'dortort/betterleaks-action@v0.3.0':
-        ref: 'v0.3.0'
-        commit: 'sha1-d3e841507264cb7b91d2afbb410417ab06c16c12'
-        owner_id: 1169721
-        repo_id: 1200248435
     'dotnet/versionsweeper@v4.3':
         ref: 'v4.3'
         commit: 'sha1-4db106fb89f4c6191a1e3901f953b1aae05331b5'
