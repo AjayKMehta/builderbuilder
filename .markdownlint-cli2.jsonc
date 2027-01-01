@@ -9,6 +9,7 @@
         "first-line-h1": false,
         "header-start-left": false,
         "line-length": false,
+        "link-image-reference-definitions": false,
         "list-marker-space": false,
         "no-alt-text": false,
         "no-blanks-blockquote": false,
@@ -42,6 +43,9 @@
         "single-h1": false,
         "table-column-style": {
             "aligned_delimiter": true
+        },
+        "table-pipe-style": {
+            "style": "consistent"
         },
         "ul-indent": false,
         "ul-start-left": false
