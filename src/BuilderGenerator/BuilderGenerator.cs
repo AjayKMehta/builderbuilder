@@ -38,7 +38,7 @@ public class BuilderGenerator : IIncrementalGenerator
     // See https://andrewlock.net/exploring-dotnet-6-part-9-source-generator-updates-incremental-generators/.
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        context.RegisterPostInitializationOutput(ctx => ctx.AddSource(
+        context.RegisterPostInitializationOutput(static ctx => ctx.AddSource(
             "BuildableAttribute.g.cs", SourceText.From($"{Header}{AttributeText}", Encoding.UTF8)));
 
         IncrementalValuesProvider<ClassToGenerate?> classesToGenerate = context.SyntaxProvider

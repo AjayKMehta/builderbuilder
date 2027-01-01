@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 
 namespace BuilderGenerator;
+
 public readonly record struct ClassToGenerate
 {
 #pragma warning disable CA1051 // Do not declare visible instance fields
