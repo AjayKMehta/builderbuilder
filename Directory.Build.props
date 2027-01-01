@@ -2,11 +2,11 @@
   <PropertyGroup>
     <Deterministic>true</Deterministic>
     <TargetFramework>net11.0</TargetFramework>
-    <LangVersion>14.0</LangVersion>
+    <LangVersion>15.0</LangVersion>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <RuntimeIdentifiers>win-x64;linux-x64</RuntimeIdentifiers>
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
-    <AnalysisMode>AllEnabledByDefault</AnalysisMode>
+    <AnalysisMode>All</AnalysisMode>
     <AnalysisLevel>latest</AnalysisLevel>
     <DisableImplicitNamespaceImports>true</DisableImplicitNamespaceImports>
     <Nullable>Enable</Nullable>
